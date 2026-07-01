@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Renk-doku</title>
+<style>
+  :root{
+    --paper:#efe9dd; --ink:#2b2622; --empty:#e2dcce;
+    --k0:#c76b52; --k1:#3f8e8a; --k2:#d8a53c; --k3:#4a5a86;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;background:var(--paper);color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;overscroll-behavior:none}
+  #wrap{max-width:520px;margin:0 auto;height:100%;display:flex;flex-direction:column}
+  header{display:flex;align-items:baseline;justify-content:space-between;padding:14px 18px 6px}
+  h1{font-size:18px;font-weight:700;letter-spacing:.14em;margin:0;text-transform:uppercase}
+  #meta{font-size:14px;opacity:.7}
+  #hint{padding:0 18px;font-size:13px;opacity:.55;height:18px}
+  #stage{flex:1;display:flex;align-items:center;justify-content:center;padding:8px 14px}
+  canvas{touch-action:none;border-radius:10px}
+  #palette{display:flex;gap:10px;justify-content:center;padding:6px 18px}
+  .sw{width:52px;height:52px;border-radius:12px;border:2.5px solid transparent}
+  .sw.on{border-color:var(--ink);transform:scale(1.06)}
+  .sw.erase{background:var(--empty);display:flex;align-items:center;justify-content:center;font-size:22px;opacity:.8}
+  footer{display:flex;gap:8px;padding:8px 18px calc(16px + env(safe-area-inset-bottom))}
+  button{flex:1;border:1.5px solid var(--ink);background:transparent;color:var(--ink);
+    font-size:14px;font-weight:600;padding:12px 6px;border-radius:10px}
+  button:active{background:var(--ink);color:var(--paper)}
+  button:disabled{opacity:.3}
+
+  .overlay{position:fixed;inset:0;display:none;align-items:center;justify-content:center;
+    flex-direction:column;background:rgba(239,233,221,.94);text-align:center;padding:24px}
+  #win .cat{font-size:76px;transform:scale(.4);opacity:0;transition:.5s cubic-bezier(.2,1.4,.4,1)}
+  #win.on .cat{transform:scale(1);opacity:1}
+  #win h2{font-size:22px;letter-spacing:.06em;margin:6px 0 2px}
+  #win p{opacity:.6;margin:0 0 20px}
+  #win button{max-width:220px}
+
+  #lvl h2{font-size:16px;letter-spacing:.14em;text-transform:uppercase;margin:0 0 18px}
+  #lvlList{display:flex;flex-direction:column;gap:10px;width:100%;max-width:300px}
+  .lv{display:flex;align-items:center;justify-content:space-between;gap:12px;
+    border:1.5px solid var(--ink);border-radius:12px;padding:14px 16px;font-weight:600;background:transparent}
+  .lv:active{background:var(--ink);color:var(--paper)}
+  .lv .n{font-size:15px}
+  .lv .d{font-size:13px;opacity:.6}
+  .lv.locked{opacity:.32;pointer-events:none}
+  .lv.done .tick{color:#3f8e8a}
+  .lv .tick{font-size:18px;width:20px;text-align:right}
+  #lvl .close{margin-top:20px;max-width:200px;border:none;opacity:.6}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header><h1>Renk-doku</h1><div id="meta"></div></header>
+  <div id="hint">Komşu bölgeler aynı renk olmasın · tek çözüm var</div>
+  <div id="stage"><canvas id="cv"></canvas></div>
+  <div id="palette"></div>
+  <footer>
+    <button id="undo">Geri al</button>
+    <button id="levels">Bölümler</button>
+    <button id="reset">Sıfırla</button>
+  </footer>
+</div>
+
+<div id="win" class="overlay">
+  <div class="cat">😺</div>
+  <h2 id="wtitle">Çözüldü!</h2>
+  <p id="wsub"></p>
+  <button id="wnext">Sonraki bölüm</button>
+</div>
+
+<div id="lvl" class="overlay">
+  <h2>Bölümler</h2>
+  <div id="lvlList"></div>
+  <button class="close" id="lvlClose">Kapat</button>
+</div>
+
+<script>
+const K=4, KVARS=['--k0','--k1','--k2','--k3'];
+const cssv=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+// ---- baked, verified levels (unique + pure-logic solvable) ----
+const LEVELS=[
+  {label:"Kolay", gw:5, gh:6,
+   r:[5,0,0,0,0,5,0,0,0,0,5,2,2,2,2,1,2,2,2,2,1,1,4,3,3,1,4,4,3,3],
+   g:[0,3,-1,1,-1,1]},
+  {label:"Kolay", gw:5, gh:7,
+   r:[2,2,2,5,5,4,2,7,5,5,4,7,7,1,1,6,0,7,1,1,6,0,7,3,1,6,0,3,3,3,6,3,3,3,3],
+   g:[2,0,3,-1,2,-1,1,-1]},
+  {label:"Orta", gw:6, gh:7,
+   r:[1,1,1,1,5,5,1,1,7,7,5,5,1,7,7,7,5,5,9,9,7,10,10,4,3,9,6,10,10,4,2,2,6,8,0,0,2,2,8,8,8,8],
+   g:[3,3,-1,3,-1,-1,-1,-1,1,0,2]},
+  {label:"Zor", gw:6, gh:9,
+   r:[13,13,13,1,8,8,13,13,5,1,8,8,4,10,5,5,6,6,4,2,5,5,6,6,14,7,7,7,7,6,14,12,7,7,9,9,12,12,3,9,9,9,11,12,3,3,9,0,11,12,3,0,0,0],
+   g:[2,1,-1,-1,3,-1,-1,3,2,1,-1,1,-1,-1,1]},
+  {label:"Çok Zor", gw:6, gh:10,
+   r:[13,14,14,5,5,10,13,17,17,0,5,10,16,17,1,0,0,0,16,4,4,12,12,12,4,4,4,11,11,9,3,3,2,11,9,9,3,3,2,7,9,8,3,3,7,7,7,8,15,15,15,7,6,6,15,15,15,15,6,6],
+   g:[-1,-1,-1,-1,3,0,3,-1,-1,2,3,-1,-1,-1,1,2,0,-1]}
+];
+
+let cur=0, unlocked=0;                 // progression
+let gw,gh, regionOf, nReg, adj, given, colorOf, undoStack, active=0;
+const cv=document.getElementById('cv'), ctx=cv.getContext('2d');
+let cs=0, DPR=Math.min(window.devicePixelRatio||1,3), _cen=null;
+
+// ---- progress persistence (works when hosted; degrades silently) ----
+function loadProgress(){ try{ unlocked=+localStorage.getItem('rd_unlocked')||0; }catch(e){ unlocked=0; } }
+function saveProgress(){ try{ localStorage.setItem('rd_unlocked',unlocked); }catch(e){} }
+
+// ---- load a baked level ----
+function loadLevel(i){
+  cur=i; _cen=null; const L=LEVELS[i];
+  gw=L.gw; gh=L.gh; regionOf=L.r.slice();
+  nReg=Math.max(...regionOf)+1;
+  buildAdj();
+  given=L.g.map(c=>c>=0); colorOf=L.g.slice(); undoStack=[]; active=0;
+  layout(); render(); updateMeta(); paintPalette();
+}
+function buildAdj(){
+  adj=Array.from({length:nReg},()=>new Set());
+  for(let r=0;r<gh;r++)for(let q=0;q<gw;q++){ const p=r*gw+q,a=regionOf[p];
+    if(q<gw-1){const b=regionOf[p+1]; if(a!==b){adj[a].add(b);adj[b].add(a);}}
+    if(r<gh-1){const b=regionOf[p+gw]; if(a!==b){adj[a].add(b);adj[b].add(a);}} }
+}
+
+// ---- state checks ----
+function conflicts(){ const bad=new Set();
+  for(let a=0;a<nReg;a++) for(const b of adj[a])
+    if(a<b && colorOf[a]>=0 && colorOf[a]===colorOf[b]){bad.add(a);bad.add(b);}
+  return bad; }
+function solved(){ if(colorOf.some(c=>c<0))return false; return conflicts().size===0; }
+function updateMeta(){
+  const cf=conflicts().size, left=colorOf.filter(c=>c<0).length;
+  const status = cf>0?`${cf} çakışma` : (left>0?`${left} bölge kaldı`:'kontrol et');
+  document.getElementById('meta').textContent=`Bölüm ${cur+1}/${LEVELS.length} · ${LEVELS[cur].label} · ${status}`;
+  document.getElementById('undo').disabled=undoStack.length===0;
+}
+
+// ---- layout & render ----
+function layout(){
+  const stage=document.getElementById('stage');
+  const availW=stage.clientWidth-4, availH=stage.clientHeight-4;
+  cs=Math.floor(Math.min(availW/gw, availH/gh));
+  const w=cs*gw,h=cs*gh; cv.style.width=w+'px';cv.style.height=h+'px';
+  cv.width=w*DPR;cv.height=h*DPR;ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+function fillFor(i){ return colorOf[i]<0?cssv('--empty'):cssv(KVARS[colorOf[i]]); }
+function render(){
+  const bad=conflicts();
+  ctx.clearRect(0,0,cv.width,cv.height);
+  for(let r=0;r<gh;r++)for(let q=0;q<gw;q++){ const p=r*gw+q;
+    ctx.fillStyle=fillFor(regionOf[p]); ctx.fillRect(q*cs,r*cs,cs+.5,cs+.5); }
+  ctx.strokeStyle=cssv('--ink'); ctx.lineWidth=2.5; ctx.lineCap='round'; ctx.beginPath();
+  for(let r=0;r<gh;r++)for(let q=0;q<gw;q++){ const p=r*gw+q,a=regionOf[p];
+    if(q===gw-1||a!==regionOf[p+1]){ctx.moveTo((q+1)*cs,r*cs);ctx.lineTo((q+1)*cs,(r+1)*cs);}
+    if(r===gh-1||a!==regionOf[p+gw]){ctx.moveTo(q*cs,(r+1)*cs);ctx.lineTo((q+1)*cs,(r+1)*cs);}
+    if(q===0){ctx.moveTo(0,r*cs);ctx.lineTo(0,(r+1)*cs);} if(r===0){ctx.moveTo(q*cs,0);ctx.lineTo((q+1)*cs,0);} }
+  ctx.stroke();
+  const cen=regionCenters();
+  for(let i=0;i<nReg;i++){ const [cx,cy]=cen[i];
+    if(given[i]){ ctx.fillStyle='rgba(43,38,34,.5)'; ctx.beginPath();
+      ctx.arc(cx,cy,Math.max(3,cs*0.10),0,7);ctx.fill(); }
+    if(bad.has(i)){ ctx.strokeStyle='#e23b3b'; ctx.lineWidth=3;
+      ctx.beginPath();ctx.arc(cx,cy,cs*0.30,0,7);ctx.stroke(); }
+  }
+}
+function regionCenters(){ if(_cen&&_cen.length===nReg)return _cen;
+  const sx=new Array(nReg).fill(0),sy=new Array(nReg).fill(0),ct=new Array(nReg).fill(0);
+  for(let r=0;r<gh;r++)for(let q=0;q<gw;q++){const a=regionOf[r*gw+q];sx[a]+=q+.5;sy[a]+=r+.5;ct[a]++;}
+  _cen=sx.map((s,i)=>[s/ct[i]*cs, sy[i]/ct[i]*cs]); return _cen; }
+
+// ---- palette ----
+function paintPalette(){ const pal=document.getElementById('palette'); pal.innerHTML='';
+  for(let c=0;c<K;c++){ const b=document.createElement('div'); b.className='sw'+(active===c?' on':'');
+    b.style.background=cssv(KVARS[c]); b.onclick=()=>{active=c;paintPalette();}; pal.appendChild(b); }
+  const er=document.createElement('div'); er.className='sw erase'+(active===-1?' on':''); er.textContent='⌫';
+  er.onclick=()=>{active=-1;paintPalette();}; pal.appendChild(er);
+}
+
+// ---- input ----
+cv.addEventListener('pointerdown',e=>{ e.preventDefault();
+  const rc=cv.getBoundingClientRect(); const x=e.clientX-rc.left,y=e.clientY-rc.top;
+  const q=Math.floor(x/cs),r=Math.floor(y/cs); if(q<0||r<0||q>=gw||r>=gh)return;
+  const reg=regionOf[r*gw+q]; if(given[reg])return;
+  if(colorOf[reg]===active)return;
+  undoStack.push([reg,colorOf[reg]]); colorOf[reg]=active; render(); updateMeta();
+  beep(active<0?300:520+active*70); vib(10);
+  if(solved())win();
+});
+document.getElementById('undo').onclick=()=>{ if(!undoStack.length)return;
+  const [reg,prev]=undoStack.pop(); colorOf[reg]=prev; render();updateMeta(); };
+document.getElementById('reset').onclick=()=>loadLevel(cur);
+
+// ---- level select ----
+function openLevels(){
+  const list=document.getElementById('lvlList'); list.innerHTML='';
+  LEVELS.forEach((L,i)=>{
+    const locked=i>unlocked, done=i<unlocked;
+    const el=document.createElement('div');
+    el.className='lv'+(locked?' locked':'')+(done?' done':'');
+    el.innerHTML=`<span class="n">${locked?'🔒 ':''}Bölüm ${i+1}</span>
+      <span class="d">${L.label}</span><span class="tick">${done?'😺':''}</span>`;
+    if(!locked) el.onclick=()=>{ closeLevels(); loadLevel(i); };
+    list.appendChild(el);
+  });
+  document.getElementById('lvl').style.display='flex';
+}
+function closeLevels(){ document.getElementById('lvl').style.display='none'; }
+document.getElementById('levels').onclick=openLevels;
+document.getElementById('lvlClose').onclick=closeLevels;
+
+// ---- win / progression ----
+function win(){ render();
+  if(cur+1>unlocked){ unlocked=cur+1; saveProgress(); }
+  const last = cur===LEVELS.length-1;
+  document.getElementById('wtitle').textContent = last?'Hepsi çözüldü!':'Çözüldü!';
+  document.getElementById('wsub').textContent =
+    last ? `${LEVELS.length} bölüm tamam · ${K} renk` : `${LEVELS[cur].label} · ${nReg} bölge`;
+  document.querySelector('#win .cat').textContent = last?'😻':'😺';
+  const nb=document.getElementById('wnext');
+  nb.textContent = last?'Baştan':'Sonraki bölüm';
+  const w=document.getElementById('win'); w.style.display='flex';
+  requestAnimationFrame(()=>w.classList.add('on')); beep(880); vib([20,40,20]);
+}
+document.getElementById('wnext').onclick=()=>{
+  const w=document.getElementById('win'); w.classList.remove('on'); w.style.display='none';
+  const last = cur===LEVELS.length-1;
+  loadLevel(last?0:cur+1);
+};
+
+// ---- audio / haptics ----
+let ac; function beep(f){ try{ac=ac||new(window.AudioContext||webkitAudioContext)();
+  const o=ac.createOscillator(),g=ac.createGain(); o.frequency.value=f;o.type='sine';
+  g.gain.value=.05;o.connect(g);g.connect(ac.destination);o.start();
+  g.gain.exponentialRampToValueAtTime(.0001,ac.currentTime+.12);o.stop(ac.currentTime+.13);}catch(e){} }
+function vib(p){ if(navigator.vibrate)navigator.vibrate(p); }
+
+window.addEventListener('resize',()=>{_cen=null;layout();render();});
+
+// ---- boot ----
+loadProgress();
+loadLevel(Math.min(unlocked, LEVELS.length-1));   // resume at furthest unlocked
+</script>
+</body>
+</html>
